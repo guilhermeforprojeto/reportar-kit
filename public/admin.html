@@ -50,7 +50,21 @@
           <a id="capture-link" target="_blank" rel="noopener noreferrer" aria-label="Abrir captura em nova aba"></a>
           <figcaption>Captura anexada</figcaption>
         </figure>
-        <details id="technical"><summary>Contexto técnico</summary><pre id="context"></pre></details>
+        <section id="technical" class="diagnostics" aria-labelledby="diag-heading" hidden>
+          <h3 id="diag-heading">Diagnóstico técnico</h3>
+          <dl id="environment" class="environment"></dl>
+          <div role="tablist" aria-label="Eventos coletados" class="tabs">
+            <button type="button" role="tab" id="tab-console" aria-controls="panel-console" aria-selected="true">Console</button>
+            <button type="button" role="tab" id="tab-network" aria-controls="panel-network" aria-selected="false" tabindex="-1">Rede</button>
+            <button type="button" role="tab" id="tab-trail" aria-controls="panel-trail" aria-selected="false" tabindex="-1">Trilha</button>
+            <button type="button" role="tab" id="tab-host" aria-controls="panel-host" aria-selected="false" tabindex="-1">Plataforma</button>
+          </div>
+          <div role="tabpanel" id="panel-console" aria-labelledby="tab-console" tabindex="0"><ol class="events"></ol></div>
+          <div role="tabpanel" id="panel-network" aria-labelledby="tab-network" tabindex="0" hidden><ol class="events"></ol></div>
+          <div role="tabpanel" id="panel-trail" aria-labelledby="tab-trail" tabindex="0" hidden><ol class="events"></ol></div>
+          <div role="tabpanel" id="panel-host" aria-labelledby="tab-host" tabindex="0" hidden><dl class="environment"></dl></div>
+          <details><summary>JSON bruto</summary><pre id="context"></pre></details>
+        </section>
         <form id="edit">
           <h3>Tratamento</h3>
           <label>Situação
