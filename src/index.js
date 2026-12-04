@@ -5,7 +5,9 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createMailWorker, createSmtpSender } from './mail.js';
 import { openStore, RequestError } from './store.js';
-import { createInput, listInput, MAX_IMAGE, number, oneOf, string, updateInput } from './validation.js';
+import {
+  createInput, exportInput, listInput, MAX_IMAGE, number, oneOf, searchInput, string, updateInput,
+} from './validation.js';
 
 export { createSmtpSender };
 
@@ -14,6 +16,32 @@ const assetsDir = fileURLToPath(new URL('../public/assets/', import.meta.url));
 const require = createRequire(import.meta.url);
 const captureDir = dirname(require.resolve('modern-screenshot'));
 const publicAssets = ['widget.js', 'widget.css', 'shared.js', 'admin.js', 'admin.css'];
+
+const exportSlugs = {
+  ALL: 'todos', PENDING: 'pendentes', OPEN: 'abertos', IN_PROGRESS: 'em-andamento', DONE: 'resolvidos', WONT_FIX: 'arquivados',
+};
+const csvColumns = [
+  ['numero', (r) => r.number], ['tipo', (r) => r.kind], ['situacao', (r) => r.status],
+  ['descricao', (r) => r.message], ['pagina', (r) => r.page], ['autor', (r) => r.authorId],
+  ['criado_em', (r) => r.createdAt], ['atualizado_em', (r) => r.updatedAt],
+  ['resposta_publica', (r) => r.response ?? ''], ['notas_internas', (r) => r.devNotes],
+  ['tem_captura', (r) => (r.hasCapture ? 'sim' : 'nao')],
+  ['email_abertura', (r) => r.notifications.find((n) => n.event === 'OPENED')?.state ?? ''],
+  ['email_resolucao', (r) => r.notifications.find((n) => n.event === 'RESOLVED')?.state ?? ''],
+];
+
+function csvCell(value) {
+  let text = String(value ?? '');
+  // Evita que planilhas interpretem o texto do usuário como fórmula.
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[";\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+function toCsv(items) {
+  const lines = [csvColumns.map(([name]) => name).join(';')];
+  for (const item of items) lines.push(csvColumns.map(([, read]) => csvCell(read(item))).join(';'));
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
+}
 
 export function createReportarKit({
   databasePath, publicOrigin, authenticate, getRecipient, sendMail, smtp,
@@ -109,6 +137,16 @@ export function createReportarKit({
   });
   router.use('/api/admin', admin);
   router.get('/api/admin/reports', (req, res) => res.json(store.list(listInput(req.query))));
+  router.get('/api/admin/reports/counts', (req, res) => res.json(store.counts({ q: searchInput(req.query.q) })));
+  router.get('/api/admin/reports/export', (req, res) => {
+    const input = exportInput(req.query);
+    const items = store.exportAll(input);
+    const day = new Date().toISOString().slice(0, 10);
+    const name = `relatos-${exportSlugs[input.status]}${input.q ? '-busca' : ''}-${day}.${input.format}`;
+    res.attachment(name);
+    if (input.format === 'csv') return res.type('text/csv; charset=utf-8').send(toCsv(items));
+    res.json({ exportedAt: new Date().toISOString(), filter: { status: input.status, q: input.q }, total: items.length, items });
+  });
   router.get('/api/admin/reports/:number', (req, res) => {
     res.json(store.detail(number(req.params.number), { admin: true }));
   });

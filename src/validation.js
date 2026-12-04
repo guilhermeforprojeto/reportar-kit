@@ -93,6 +93,21 @@ export function listInput(query) {
     status: oneOf(query.status ?? 'ALL', [...STATUSES, 'PENDING', 'ALL'], 'Situação inválida.'),
     before: query.before === undefined ? Number.MAX_SAFE_INTEGER : number(query.before),
     limit: query.limit === undefined ? 30 : number(query.limit, 100),
+    q: searchInput(query.q),
+  };
+}
+
+export function searchInput(q) {
+  if (q === undefined || q === '') return '';
+  if (typeof q !== 'string' || q.length > 200) throw new RequestError(400, 'Busca inválida. Use até 200 caracteres.');
+  return q.trim();
+}
+
+export function exportInput(query) {
+  return {
+    status: oneOf(query.status ?? 'ALL', [...STATUSES, 'PENDING', 'ALL'], 'Situação inválida.'),
+    q: searchInput(query.q),
+    format: oneOf(query.format ?? 'json', ['json', 'csv'], 'Formato inválido. Use json ou csv.'),
   };
 }
 
