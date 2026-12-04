@@ -265,3 +265,42 @@ test('busca, contadores e exportação da fila respeitando o filtro ativo', asyn
   assert.equal((await api('/api/admin/reports/export')).status, 403);
   assert.equal((await api('/api/admin/reports/export?format=xml', asAdmin)).status, 400);
 });
+
+test('diagnóstico técnico: aceita console, rede, trilha e dados da plataforma, mascarando dados pessoais', async (t) => {
+  const { api } = await fixture(t);
+  const context = {
+    width: 1280, height: 720, touch: false, language: 'pt-BR', version: '2026.12',
+    browser: 'Chrome 140', platform: 'Windows 10/11', timezone: 'America/Sao_Paulo', dpr: 1.25,
+    colorScheme: 'dark', online: true, loadMs: 812, memoryMb: 48, requestId: 'req-123',
+    console: [
+      { level: 'error', message: 'Falhou para ana@example.test cpf 123.456.789-09', stack: 'TypeError\n at x (app.js:1:2)', ago: 3 },
+      { level: 'debug', message: 'nível desconhecido vira erro', ago: 4 },
+      { level: 'warn', message: 'Authorization: Bearer abc.def.ghi', ago: 5 },
+    ],
+    network: [{ method: 'post', url: '/api/pedidos/1042?email=ana@example.test#x', status: 500, ms: 230, ago: 2 }],
+    trail: [{ type: 'click', target: 'button "Finalizar"', ago: 6 }, { type: 'nav', target: '/pedidos?token=abc', ago: 9 }],
+    host: { plano: 'Pro', 'chave inválida': 'x', ativo: true, contato: 'ana@example.test', objeto: { a: 1 } },
+    senha: 'IGNORAR',
+  };
+  context.console.push(...Array.from({ length: 40 }, (_, i) => ({ level: 'error', message: `extra ${i}` })));
+  const number = await create(api, form({ context: JSON.stringify(context) }, null));
+  const saved = (await (await api(view(number), asAdmin)).json()).context;
+  assert.equal(saved.senha, undefined);
+  assert.equal(saved.browser, 'Chrome 140');
+  assert.equal(saved.requestId, 'req-123');
+  assert.equal(saved.console.length, 30);
+  assert.equal(saved.console[0].message, 'Falhou para [email] cpf [cpf]');
+  assert.equal(saved.console[1].level, 'error');
+  assert.match(saved.console[2].message, /Authorization: \[oculto\]|Bearer \[oculto\]/);
+  assert.deepEqual(saved.network, [{ method: 'POST', url: '/api/pedidos/1042', status: 500, ms: 230, ago: 2 }]);
+  assert.equal(saved.trail[1].target, '/pedidos');
+  assert.deepEqual(saved.host, { plano: 'Pro', ativo: true, contato: '[email]' });
+  assert.equal((await (await api(`/api/reports/${number}`)).json()).context, undefined);
+
+  const csv = Buffer.from(await (await api('/api/admin/reports/export?format=csv', asAdmin)).arrayBuffer()).subarray(3).toString('utf8');
+  assert.match(csv.split('\r\n')[0], /navegador;erros_console;falhas_rede;ultimo_erro$/);
+  assert.match(csv, /Chrome 140 \/ Windows 10\/11;29;1;Falhou para \[email\] cpf \[cpf\]/);
+
+  const huge = JSON.stringify({ console: [{ message: 'x'.repeat(33000) }] });
+  assert.equal((await api('/api/reports', { method: 'POST', body: form({ context: huge }, null) })).status, 400);
+});
