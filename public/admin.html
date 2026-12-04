@@ -24,6 +24,14 @@
           </select>
         </label>
         <button type="button" id="reload">Atualizar</button>
+        <label class="search">Buscar
+          <input type="search" id="search" maxlength="200" placeholder="Texto, página ou #número" autocomplete="off">
+        </label>
+        <div class="downloads" role="group" aria-labelledby="downloads-label">
+          <span id="downloads-label">Baixar o que o filtro mostra</span>
+          <a id="download-json" class="button" download>JSON</a>
+          <a id="download-csv" class="button" download>CSV</a>
+        </div>
       </div>
       <p id="queue-status" class="queue-status" role="status">Carregando a fila…</p>
       <ul id="queue" aria-label="Relatos"></ul>
