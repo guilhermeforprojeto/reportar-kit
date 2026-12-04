@@ -1,6 +1,6 @@
 {
   "name": "reportar-kit",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Módulo reutilizável de relatos, capturas privadas e notificações por e-mail",
   "type": "module",
   "engines": {
