@@ -9,7 +9,7 @@ test('cliente reporta dentro do portal e a equipe responde pelo painel', async (
   const canvas = widget.locator('canvas');
   await expect(canvas).toBeVisible({ timeout: 7000 });
   await widget.getByLabel('Descreva o que aconteceu').fill('A confirmação do pedido não apareceu.');
-  await widget.getByLabel('Incluir tamanho da tela, idioma e versão do sistema').check();
+  await widget.getByLabel(/Incluir dados técnicos/).check();
   await widget.getByRole('button', { name: 'Enviar relato' }).click();
   const result = widget.getByText(/Relato #\d+ registrado\./);
   await expect(result).toBeVisible();
