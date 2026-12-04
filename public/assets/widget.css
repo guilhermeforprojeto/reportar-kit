@@ -77,3 +77,10 @@ canvas { display: block; max-width: 100%; width: auto; height: auto; touch-actio
 .tools { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .5rem; }
 .quiet[aria-pressed=true] { background: #184b3e; border-color: #184b3e; color: #fff; }
 .quiet:disabled { cursor: not-allowed; }
+.preview { border: 0; padding: 0; margin-top: -.5rem; font-size: .875rem; }
+.preview summary { font-weight: 600; color: #184b3e; }
+.preview pre {
+  max-height: 14rem; overflow: auto; margin: .4rem 0 0; padding: .6rem;
+  background: #f0f4f1; border: 1px solid #cbd8cf; border-radius: .4rem;
+  font-size: .75rem; white-space: pre-wrap; overflow-wrap: anywhere;
+}

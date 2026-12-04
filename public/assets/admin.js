@@ -129,6 +129,96 @@ function showReply() {
   save.textContent = fields.reply.required ? 'Resolver e enfileirar e-mail' : 'Salvar alterações';
 }
 
+const environmentLabels = [
+  ['browser', 'Navegador'], ['platform', 'Sistema'], ['width', 'Tela', (v, c) => `${v} × ${c.height ?? '?'}`],
+  ['dpr', 'Densidade'], ['language', 'Idioma'], ['timezone', 'Fuso horário'], ['colorScheme', 'Tema', (v) => (v === 'dark' ? 'Escuro' : 'Claro')],
+  ['touch', 'Toque', (v) => (v ? 'Sim' : 'Não')], ['online', 'Conexão', (v) => (v ? 'Online' : 'Offline')],
+  ['loadMs', 'Carregamento', (v) => `${v} ms`], ['memoryMb', 'Memória JS', (v) => `${v} MB`],
+  ['version', 'Versão'], ['requestId', 'Último request ID'],
+];
+const ago = (seconds) => (seconds === undefined ? '' : seconds < 60 ? `há ${seconds}s` : `há ${Math.round(seconds / 60)} min`);
+
+function definition(list, label, value) {
+  const item = node('div');
+  item.append(node('dt', label), node('dd', String(value)));
+  list.append(item);
+}
+
+function eventItem(parts, detail) {
+  const item = node('li');
+  const line = node('div', undefined, 'line');
+  for (const part of parts) if (part) line.append(part);
+  item.append(line);
+  if (detail) item.append(detail);
+  return item;
+}
+
+function renderDiagnostics(context) {
+  const section = get('technical');
+  section.hidden = !context;
+  get('context').textContent = context ? JSON.stringify(context, null, 2) : '';
+  section.querySelector('details').open = false;
+  if (!context) return;
+  const environment = get('environment');
+  environment.replaceChildren();
+  for (const [key, label, format] of environmentLabels) {
+    if (context[key] !== undefined) definition(environment, label, format ? format(context[key], context) : context[key]);
+  }
+  const panels = {
+    console: (context.console ?? []).map((entry) => eventItem([
+      node('span', entry.level === 'warn' ? 'Aviso' : 'Erro', `tag ${entry.level}`),
+      node('code', entry.message), node('span', ago(entry.ago), 'muted'),
+    ], entry.stack || entry.source ? node('pre', [entry.source, entry.stack].filter(Boolean).join('\n'), 'muted') : null)),
+    network: (context.network ?? []).map((entry) => eventItem([
+      node('span', entry.status ? String(entry.status) : 'Falhou', 'tag error'),
+      node('code', `${entry.method} ${entry.url}`),
+      node('span', [entry.ms !== undefined ? `${entry.ms} ms` : '', ago(entry.ago)].filter(Boolean).join(' · '), 'muted'),
+    ], entry.error ? node('span', entry.error, 'muted') : null)),
+    trail: (context.trail ?? []).map((entry) => eventItem([
+      node('span', entry.type === 'click' ? 'Clique' : 'Página', 'tag'), node('code', entry.target),
+      node('span', ago(entry.ago), 'muted'),
+    ])),
+  };
+  const counts = { console: panels.console.length, network: panels.network.length, trail: panels.trail.length };
+  const names = { console: 'Console', network: 'Rede', trail: 'Trilha' };
+  for (const [kind, items] of Object.entries(panels)) {
+    const list = get(`panel-${kind}`).querySelector('ol');
+    list.replaceChildren(...(items.length ? items : [node('li', 'Nada registrado.', 'muted')]));
+    get(`tab-${kind}`).textContent = `${names[kind]} (${counts[kind]})`;
+  }
+  const host = get('panel-host').querySelector('dl');
+  host.replaceChildren();
+  const hostEntries = Object.entries(context.host ?? {});
+  for (const [key, value] of hostEntries) definition(host, key, value);
+  if (!hostEntries.length) host.append(node('p', 'A plataforma não enviou dados extras.', 'muted'));
+  get('tab-host').hidden = !hostEntries.length;
+  // Abre na aba com mais chance de explicar o problema.
+  selectTab(counts.console ? 'console' : counts.network ? 'network' : 'trail', false);
+}
+
+function selectTab(kind, focus = true) {
+  for (const tab of document.querySelectorAll('[role=tab]')) {
+    const active = tab.id === `tab-${kind}`;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    get(tab.getAttribute('aria-controls')).hidden = !active;
+    if (active && focus) tab.focus();
+  }
+}
+
+for (const tab of document.querySelectorAll('[role=tab]')) {
+  tab.addEventListener('click', () => selectTab(tab.id.slice(4)));
+  tab.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const tabs = [...document.querySelectorAll('[role=tab]')].filter((item) => !item.hidden);
+    const index = tabs.indexOf(tab);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+      : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    selectTab(tabs[next].id.slice(4));
+  });
+}
+
 function showReport(report) {
   current = report;
   get('detail-heading').textContent = `Relato #${report.number}`;
@@ -151,9 +241,7 @@ function showReport(report) {
   } else {
     captureLink.removeAttribute('href');
   }
-  get('technical').hidden = !report.context;
-  get('technical').open = false;
-  get('context').textContent = report.context ? JSON.stringify(report.context, null, 2) : '';
+  renderDiagnostics(report.context);
   fields.status.value = report.status;
   fields.status.disabled = report.status === 'DONE';
   fields.reply.value = report.response ?? '';

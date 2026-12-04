@@ -1,4 +1,7 @@
+import { parseKinds, snapshot, startDiagnostics } from './diagnostics.js';
 import { kinds, request } from './shared.js';
+
+startDiagnostics();
 
 const maxImage = 6 * 1024 * 1024;
 const stylesheet = new URL('./widget.css', import.meta.url);
@@ -10,6 +13,9 @@ class ReportarWidget extends HTMLElement {
   #drawing;
   #history = [];
   #tool = 'pen';
+  #diagnostics = null;
+  /** Função opcional da plataforma: devolve dados extras (plano, empresa, flags) para o diagnóstico. */
+  getContext;
   #id;
 
   connectedCallback() {
@@ -44,7 +50,12 @@ class ReportarWidget extends HTMLElement {
               <input type="file" accept="image/jpeg,image/png,image/webp" hidden>
             </div>
           </details>
-          <label class="check"><input type="checkbox" name="diagnostics"> Incluir tamanho da tela, idioma e versão do sistema</label>
+          <label class="check"><input type="checkbox" name="diagnostics"> Incluir dados técnicos (tela, navegador, erros e falhas recentes)</label>
+          <details class="preview" hidden>
+            <summary>Ver o que será enviado</summary>
+            <p class="hint">E-mails, CPF, tokens e números longos são mascarados. Valores digitados em campos nunca são coletados.</p>
+            <pre data-preview></pre>
+          </details>
           <p class="result" data-result role="status"></p>
           <footer><button type="submit" class="primary">Enviar relato</button></footer>
         </form>
@@ -59,6 +70,7 @@ class ReportarWidget extends HTMLElement {
       form, dialog, launch, canvas, file, captureStatus: find('[data-capture-status]'),
       result: find('[data-result]'), clear: find('[data-clear]'), remove: find('[data-remove]'),
       tools: find('.tools'), undo: find('[data-undo]'),
+      preview: find('.preview'), previewText: find('[data-preview]'),
       submit: find('[type=submit]'),
     };
     for (const [value, label] of Object.entries(kinds)) form.elements.kind.add(new Option(label, value));
@@ -92,6 +104,7 @@ class ReportarWidget extends HTMLElement {
       this.#drawing = undefined;
       launch.focus();
     });
+    form.elements.diagnostics.addEventListener('change', () => this.#prepareDiagnostics());
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       this.#send();
@@ -120,6 +133,9 @@ class ReportarWidget extends HTMLElement {
       field.disabled = false;
     }
     result.textContent = '';
+    this.#diagnostics = null;
+    this.#ui.preview.hidden = true;
+    this.#ui.preview.open = false;
     submit.disabled = submit.hidden = false;
     form.querySelector('details').open = true;
     this.#paint(null);
@@ -253,6 +269,25 @@ class ReportarWidget extends HTMLElement {
     this.#drawing = { ...this.#drawing, ...point };
   }
 
+  async #prepareDiagnostics() {
+    const { form, preview, previewText } = this.#ui;
+    if (!form.elements.diagnostics.checked) {
+      this.#diagnostics = null;
+      preview.hidden = true;
+      return null;
+    }
+    const context = await snapshot({
+      version: this.getAttribute('version'),
+      kinds: parseKinds(this.getAttribute('diagnostics')),
+      getContext: this.getContext,
+    });
+    // O que aparece na prévia é exatamente o que será enviado.
+    this.#diagnostics = context;
+    previewText.textContent = JSON.stringify(context, null, 2);
+    preview.hidden = false;
+    return context;
+  }
+
   async #send() {
     const { form, result, submit, canvas, dialog } = this.#ui;
     if (submit.disabled) return;
@@ -266,10 +301,8 @@ class ReportarWidget extends HTMLElement {
       body.set('message', form.elements.message.value);
       body.set('page', this.getAttribute('page') || location.pathname);
       if (form.elements.diagnostics.checked) {
-        body.set('context', JSON.stringify({
-          width: innerWidth, height: innerHeight, touch: navigator.maxTouchPoints > 0,
-          language: navigator.language, version: this.getAttribute('version'),
-        }));
+        const context = this.#diagnostics ?? await this.#prepareDiagnostics();
+        body.set('context', JSON.stringify(context));
       }
       if (this.#base) {
         const image = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
