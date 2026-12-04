@@ -3,6 +3,7 @@ import { endpoint, kinds, request, states } from './shared.js';
 const get = (id) => document.getElementById(id);
 const queue = get('queue');
 const filter = get('filter');
+const search = get('search');
 const queueStatus = get('queue-status');
 const detailStatus = get('detail-status');
 const form = get('edit');
@@ -19,7 +20,8 @@ const errors = {
   INTERRUPTED: 'O processo foi interrompido durante o envio.',
 };
 
-let listRequest, detailRequest, before, current, selected;
+let listRequest, detailRequest, countRequest, searchTimer, before, current, selected;
+const optionLabels = Object.fromEntries([...filter.options].map((option) => [option.value, option.textContent]));
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -32,6 +34,35 @@ function markSelected() {
   for (const row of queue.querySelectorAll('button')) row.setAttribute('aria-current', row.dataset.number === String(selected));
 }
 
+function filterQuery(extra = {}) {
+  const query = new URLSearchParams({ status: filter.value, ...extra });
+  if (search.value.trim()) query.set('q', search.value.trim());
+  return query;
+}
+
+function updateDownloads() {
+  for (const format of ['json', 'csv']) {
+    const link = get(`download-${format}`);
+    link.href = endpoint(`admin/reports/export?${filterQuery({ format })}`).href;
+    const label = optionLabels[filter.value].toLowerCase();
+    link.setAttribute('aria-label', `Baixar relatos ${label} em ${format.toUpperCase()}`);
+  }
+}
+
+async function loadCounts() {
+  countRequest?.abort();
+  const controller = countRequest = new AbortController();
+  try {
+    const query = new URLSearchParams();
+    if (search.value.trim()) query.set('q', search.value.trim());
+    const counts = await request(`admin/reports/counts?${query}`, { signal: controller.signal });
+    if (controller.signal.aborted) return;
+    for (const option of filter.options) option.textContent = `${optionLabels[option.value]} (${counts[option.value] ?? 0})`;
+  } catch {
+    // Os contadores são complementares: a fila continua funcionando sem eles.
+  }
+}
+
 async function loadQueue(more = false) {
   listRequest?.abort();
   const controller = listRequest = new AbortController();
@@ -39,7 +70,12 @@ async function loadQueue(more = false) {
   get('more').disabled = true;
   try {
     const query = new URLSearchParams({ status: filter.value });
+    if (search.value.trim()) query.set('q', search.value.trim());
     if (more && before) query.set('before', before);
+    if (!more) {
+      updateDownloads();
+      loadCounts();
+    }
     const result = await request(`admin/reports?${query}`, { signal: controller.signal });
     if (controller.signal.aborted) return;
     if (!more) queue.replaceChildren();
@@ -56,7 +92,8 @@ async function loadQueue(more = false) {
     }
     before = result.nextBefore;
     get('more').hidden = !before;
-    queueStatus.textContent = queue.children.length ? '' : 'Nenhum relato nesta fila.';
+    queueStatus.textContent = queue.children.length ? '' :
+      search.value.trim() ? 'Nenhum relato encontrado para esta busca.' : 'Nenhum relato nesta fila.';
     markSelected();
   } catch (error) {
     if (!controller.signal.aborted) queueStatus.textContent = error.message;
@@ -193,4 +230,8 @@ get('refresh-mail').addEventListener('click', (event) => changeMail(current.numb
 get('reload').addEventListener('click', () => loadQueue());
 get('more').addEventListener('click', () => loadQueue(true));
 filter.addEventListener('change', () => loadQueue());
+search.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => loadQueue(), 300);
+});
 loadQueue();

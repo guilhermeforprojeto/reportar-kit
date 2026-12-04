@@ -89,3 +89,17 @@ textarea { resize: vertical; width: 100%; font-weight: 400; }
   .workspace { grid-template-columns: minmax(0, 1fr); gap: .75rem; padding-top: .75rem; }
   .inbox, .detail { border: 1px solid var(--line); border-radius: .65rem; }
 }
+
+.toolbar .search { flex: 1 1 100%; }
+.toolbar input[type=search] {
+  font: inherit; width: 100%; min-height: 2.75rem; padding: .45rem .75rem;
+  border: 1px solid #9bb2a5; border-radius: .45rem; color: var(--ink); background: #fff;
+}
+.downloads { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; font-size: .875rem; }
+.downloads span { color: var(--muted); margin-inline-end: auto; }
+a.button {
+  display: inline-flex; align-items: center; min-height: 2.75rem; padding: .45rem .9rem;
+  border: 1px solid var(--accent); border-radius: .45rem; color: var(--accent);
+  font-weight: 650; text-decoration: none; background: #fff;
+}
+a.button:hover { background: #e3eee6; }

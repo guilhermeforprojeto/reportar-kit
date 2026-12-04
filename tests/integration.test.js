@@ -219,3 +219,49 @@ test('transporta os dois e-mails por SMTP em um servidor local descartável', as
   assert.match(messages[0].raw, /Subject: \[Portal teste\] Relato #1 recebido/);
   assert.match(messages[1].raw, /Alteracao concluida\./);
 });
+
+test('busca, contadores e exportação da fila respeitando o filtro ativo', async (t) => {
+  const { api } = await fixture(t);
+  await create(api, form({ message: 'Erro no checkout de pedidos' }, null));
+  await create(api, form({ message: '=SOMA(1;2) "aspas"; quebra\nlinha' }, null));
+  await create(api, form({ message: 'Ideia para o relatório', kind: 'IDEIA' }, null));
+  await create(api, form({ message: 'Relato de outra conta' }, null));
+  await api(view(2), { ...asAdmin, method: 'PATCH', body: { status: 'IN_PROGRESS', devNotes: 'nota-secreta' } });
+  await api(`${view(3)}/resolve`, { ...asAdmin, method: 'POST', body: { response: 'Pronto.' } });
+
+  const counts = await (await api('/api/admin/reports/counts', asAdmin)).json();
+  assert.deepEqual(counts, { OPEN: 2, IN_PROGRESS: 1, DONE: 1, WONT_FIX: 0, PENDING: 3, ALL: 4 });
+  assert.equal((await api('/api/admin/reports/counts')).status, 403);
+  assert.equal((await (await api('/api/admin/reports/counts?q=checkout', asAdmin)).json()).ALL, 1);
+
+  const found = await (await api('/api/admin/reports?status=ALL&q=relat', asAdmin)).json();
+  assert.deepEqual(found.items.map((item) => item.number), [4, 3]);
+  assert.deepEqual((await (await api('/api/admin/reports?q=%233', asAdmin)).json()).items.map((i) => i.number), [3]);
+  assert.equal((await (await api('/api/admin/reports?q=100%25', asAdmin)).json()).items.length, 0);
+  assert.equal((await (await api('/api/admin/reports?q=nota-secreta', asAdmin)).json()).items.length, 1);
+  assert.equal((await (await api('/api/reports?q=nota-secreta')).json()).items.length, 0);
+
+  const pending = await api('/api/admin/reports/export?status=PENDING', asAdmin);
+  assert.equal(pending.status, 200);
+  assert.match(pending.headers.get('content-disposition'), /relatos-pendentes-\d{4}-\d{2}-\d{2}\.json/);
+  const pendingBody = await pending.json();
+  assert.equal(pendingBody.total, 3);
+  assert.deepEqual(pendingBody.items.map((item) => item.status).sort(), ['IN_PROGRESS', 'OPEN', 'OPEN']);
+  assert.ok(pendingBody.items.every((item) => !('capture' in item)));
+
+  const done = await (await api('/api/admin/reports/export?status=DONE', asAdmin)).json();
+  assert.deepEqual(done.items.map((item) => item.number), [3]);
+
+  const csv = await api('/api/admin/reports/export?status=IN_PROGRESS&format=csv', asAdmin);
+  assert.match(csv.headers.get('content-type'), /text\/csv/);
+  assert.match(csv.headers.get('content-disposition'), /relatos-em-andamento-.*\.csv/);
+  const bytes = Buffer.from(await csv.arrayBuffer());
+  assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+  const text = bytes.subarray(3).toString('utf8');
+  assert.ok(text.startsWith('numero;tipo;situacao'));
+  assert.match(text, /"'=SOMA\(1;2\) ""aspas""; quebra\r?\nlinha"/);
+  assert.equal(text.match(/^\d+;/gm).length, 1);
+
+  assert.equal((await api('/api/admin/reports/export')).status, 403);
+  assert.equal((await api('/api/admin/reports/export?format=xml', asAdmin)).status, 400);
+});

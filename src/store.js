@@ -86,6 +86,29 @@ export function openStore(filename) {
     }
   }
 
+  function filters({ author, status, q }) {
+    const clauses = [];
+    const values = [];
+    if (author) {
+      clauses.push('author_id = ?');
+      values.push(author);
+    }
+    if (status === 'PENDING') clauses.push("status IN ('OPEN', 'IN_PROGRESS')");
+    else if (status !== 'ALL') {
+      clauses.push('status = ?');
+      values.push(status);
+    }
+    if (q) {
+      const term = `%${q.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+      const exact = /^#?\d+$/.test(q) ? Number(q.replace('#', '')) : null;
+      // Notas internas só entram na busca da equipe, para o autor não sondar o conteúdo delas.
+      const fields = author ? ['message', 'page'] : ['message', 'page', 'dev_notes'];
+      clauses.push(`(${fields.map((field) => `${field} LIKE ? ESCAPE '\\'`).join(' OR ')} OR number = ?)`);
+      values.push(...fields.map(() => term), exact);
+    }
+    return { clauses, values };
+  }
+
   function format(row, admin) {
     if (!row) return null;
     const { context, hasCapture, devNotes, authorId, ...report } = row;
@@ -119,18 +142,10 @@ export function openStore(filename) {
         return { number: row.number, created: true };
       });
     },
-    list({ author, status, before, limit }) {
-      const clauses = ['number < ?'];
-      const values = [before];
-      if (author) {
-        clauses.push('author_id = ?');
-        values.push(author);
-      }
-      if (status === 'PENDING') clauses.push("status IN ('OPEN', 'IN_PROGRESS')");
-      else if (status !== 'ALL') {
-        clauses.push('status = ?');
-        values.push(status);
-      }
+    list({ author, status, q = '', before, limit }) {
+      const { clauses, values } = filters({ author, status, q });
+      clauses.push('number < ?');
+      values.push(before);
       const rows = db.prepare(`
         SELECT number, kind, message, status, created_at AS createdAt, updated_at AS updatedAt
         FROM reports WHERE ${clauses.join(' AND ')} ORDER BY number DESC LIMIT ?
@@ -138,6 +153,24 @@ export function openStore(filename) {
       for (const row of rows) row.message = row.message.slice(0, 240);
       const items = rows.slice(0, limit);
       return { items, nextBefore: rows.length > limit ? items.at(-1).number : null };
+    },
+    counts({ q = '' } = {}) {
+      const { clauses, values } = filters({ status: 'ALL', q });
+      const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+      const rows = db.prepare(`SELECT status, count(*) AS total FROM reports ${where} GROUP BY status`).all(...values);
+      const counts = Object.fromEntries(STATUSES.map((status) => [status, 0]));
+      for (const row of rows) counts[row.status] = row.total;
+      return {
+        ...counts,
+        PENDING: counts.OPEN + counts.IN_PROGRESS,
+        ALL: STATUSES.reduce((total, status) => total + counts[status], 0),
+      };
+    },
+    exportAll({ status, q = '' }) {
+      const { clauses, values } = filters({ status, q });
+      const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+      return db.prepare(`SELECT ${columns} FROM reports ${where} ORDER BY number DESC`)
+        .all(...values).map((row) => format(row, true));
     },
     detail(number, { admin = false, author } = {}) {
       const row = read.get(number);

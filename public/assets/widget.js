@@ -8,6 +8,8 @@ class ReportarWidget extends HTMLElement {
   #base;
   #session = 0;
   #drawing;
+  #history = [];
+  #tool = 'pen';
   #id;
 
   connectedCallback() {
@@ -29,6 +31,11 @@ class ReportarWidget extends HTMLElement {
           <details open>
             <summary>Captura de tela <span>(opcional)</span></summary>
             <p class="hint" data-capture-status role="status"></p>
+            <div class="tools" role="group" aria-label="Ferramenta de marcação" hidden>
+              <button type="button" class="quiet" data-tool="pen" aria-pressed="true">Traço livre</button>
+              <button type="button" class="quiet" data-tool="rect" aria-pressed="false">Retângulo</button>
+              <button type="button" class="quiet" data-undo disabled>Desfazer</button>
+            </div>
             <canvas aria-label="Captura de tela para marcar o problema" hidden></canvas>
             <div class="controls">
               <button type="button" class="quiet" data-clear hidden>Limpar marcações</button>
@@ -51,6 +58,7 @@ class ReportarWidget extends HTMLElement {
     this.#ui = {
       form, dialog, launch, canvas, file, captureStatus: find('[data-capture-status]'),
       result: find('[data-result]'), clear: find('[data-clear]'), remove: find('[data-remove]'),
+      tools: find('.tools'), undo: find('[data-undo]'),
       submit: find('[type=submit]'),
     };
     for (const [value, label] of Object.entries(kinds)) form.elements.kind.add(new Option(label, value));
@@ -62,6 +70,17 @@ class ReportarWidget extends HTMLElement {
       file.value = '';
     });
     this.#ui.clear.addEventListener('click', () => this.#paint(this.#base));
+    for (const button of root.querySelectorAll('[data-tool]')) {
+      button.addEventListener('click', () => this.#selectTool(button.dataset.tool));
+    }
+    this.#ui.undo.addEventListener('click', () => this.#undo());
+    dialog.addEventListener('keydown', (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !canvas.hidden &&
+        !(event.target instanceof HTMLTextAreaElement)) {
+        event.preventDefault();
+        this.#undo();
+      }
+    });
     this.#ui.remove.addEventListener('click', () => {
       this.#session++;
       this.#paint(null);
@@ -80,7 +99,12 @@ class ReportarWidget extends HTMLElement {
     canvas.addEventListener('pointerdown', (event) => {
       if (event.button !== 0 || this.#drawing) return;
       canvas.setPointerCapture(event.pointerId);
-      this.#drawing = { id: event.pointerId, ...this.#point(event) };
+      const snapshot = this.#snapshot();
+      this.#history.push(snapshot);
+      if (this.#history.length > 20) this.#history.shift();
+      this.#ui.undo.disabled = false;
+      const point = this.#point(event);
+      this.#drawing = { id: event.pointerId, ...point, start: point, snapshot };
     });
     canvas.addEventListener('pointermove', (event) => this.#draw(event));
     canvas.addEventListener('pointerup', (event) => this.#draw(event));
@@ -127,7 +151,7 @@ class ReportarWidget extends HTMLElement {
       })]);
       if (session !== this.#session) return;
       this.#paint(bitmap);
-      captureStatus.textContent = 'Confira a imagem. Arraste sobre ela para marcar o problema ou remova-a.';
+      captureStatus.textContent = 'Confira a imagem. Escolha traço livre ou retângulo e arraste sobre ela para marcar o problema.';
     } catch {
       if (session === this.#session) captureStatus.textContent = 'A captura automática falhou. Você pode anexar um print.';
     } finally {
@@ -152,7 +176,7 @@ class ReportarWidget extends HTMLElement {
       copy.height = Math.max(1, Math.round(bitmap.height * scale));
       copy.getContext('2d').drawImage(bitmap, 0, 0, copy.width, copy.height);
       this.#paint(copy);
-      captureStatus.textContent = 'Confira a imagem. Arraste sobre ela para marcar o problema ou remova-a.';
+      captureStatus.textContent = 'Confira a imagem. Escolha traço livre ou retângulo e arraste sobre ela para marcar o problema.';
     } catch {
       if (session === this.#session) captureStatus.textContent = 'Não foi possível abrir essa imagem.';
     } finally {
@@ -163,8 +187,10 @@ class ReportarWidget extends HTMLElement {
   #paint(base) {
     this.#base = base;
     const { canvas, clear, remove } = this.#ui;
-    canvas.hidden = clear.hidden = remove.hidden = !base;
+    canvas.hidden = clear.hidden = remove.hidden = this.#ui.tools.hidden = !base;
     this.#drawing = undefined;
+    this.#history = [];
+    this.#ui.undo.disabled = true;
     if (!base) {
       canvas.width = 0;
       canvas.height = 0;
@@ -184,6 +210,25 @@ class ReportarWidget extends HTMLElement {
     };
   }
 
+  #selectTool(tool) {
+    this.#tool = tool;
+    for (const button of this.#ui.tools.querySelectorAll('[data-tool]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
+    }
+  }
+
+  #snapshot() {
+    const { canvas } = this.#ui;
+    return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+  }
+
+  #undo() {
+    const previous = this.#history.pop();
+    if (!previous || this.#drawing) return;
+    this.#ui.canvas.getContext('2d').putImageData(previous, 0, 0);
+    this.#ui.undo.disabled = this.#history.length === 0;
+  }
+
   #draw(event) {
     if (this.#drawing?.id !== event.pointerId) return;
     const { canvas } = this.#ui;
@@ -192,11 +237,20 @@ class ReportarWidget extends HTMLElement {
     pen.strokeStyle = '#c52341';
     pen.lineWidth = Math.max(4, canvas.width / 180);
     pen.lineCap = 'round';
+    pen.lineJoin = 'round';
+    if (this.#tool === 'rect') {
+      // Redesenha a partir do estado anterior para mostrar o retângulo enquanto arrasta.
+      const { start, snapshot } = this.#drawing;
+      pen.putImageData(snapshot, 0, 0);
+      pen.strokeRect(start.x, start.y, point.x - start.x, point.y - start.y);
+      this.#drawing = { ...this.#drawing, ...point };
+      return;
+    }
     pen.beginPath();
     pen.moveTo(this.#drawing.x, this.#drawing.y);
     pen.lineTo(point.x, point.y);
     pen.stroke();
-    this.#drawing = { id: event.pointerId, ...point };
+    this.#drawing = { ...this.#drawing, ...point };
   }
 
   async #send() {

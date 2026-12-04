@@ -1,40 +1,136 @@
 # Reportar Kit
 
-Componente para instalar em plataformas web existentes. A plataforma hospedeira fornece a sessão, as permissões e o e-mail confirmado de cada conta. O kit acrescenta o botão **Reportar**, a fila administrativa e os e-mails de abertura e resolução no mesmo domínio.
+Componente de **relato de problemas** para instalar em plataformas web que já têm login. A plataforma hospedeira fornece a sessão, as permissões e o e-mail confirmado de cada conta. O kit acrescenta:
 
-- Usuários autorizados enviam relatos numerados, com categoria, descrição e captura opcional. Podem anexar um print ou marcar na captura onde está o problema.
-- A equipe organiza a fila, guarda notas internas, consulta a captura privada, exporta o relato em JSON e envia uma resposta ao resolver.
-- A fila de e-mails persiste no banco. A equipe vê quando o SMTP aceitou a mensagem, quando há nova tentativa e quando o envio precisa ser reenfileirado.
-- O frontend é um Web Component. Funciona com HTML, Angular, React, Vue ou outro frontend web. A referência de backend é um roteador Express para Node.js 24.15 ou superior.
+- o botão **Reportar**, com captura de tela e marcação do problema;
+- o **painel administrativo** da fila de relatos;
+- os **e-mails de abertura e resolução**, com fila persistente e reenvio.
+
+O frontend é um Web Component e funciona com HTML puro, Angular, React, Vue ou outro frontend web. O backend de referência é um roteador Express para **Node.js 24.15 ou superior**, com banco **SQLite**.
+
+> **Para agentes de IA (skills, Claude Code, Codex):** este README é a referência de funções. Leia também [AGENTS.md](AGENTS.md), o [guia de integração](docs/integracao.md) e o [contrato HTTP](docs/api.md). Mantenha o kit genérico: marca, dados e regras da aplicação ficam no projeto hospedeiro.
+
+---
+
+## Mapa de funções
+
+As funções se dividem em dois grupos de permissão, ambos definidos pela plataforma em `authenticate(req)`:
+
+| Grupo | Quem é | Permissão | Onde usa |
+| --- | --- | --- | --- |
+| **A. Quem reporta** | Usuário logado e autorizado | `canReport: true` | Botão **Reportar** em qualquer página |
+| **B. Quem analisa** | Equipe, suporte ou dev | `isAdmin: true` | Painel em `/reportar/admin` |
+
+Uma conta logada **sem** `canReport` não vê o botão. Uma conta sem `isAdmin` **não acessa** o painel, a fila, as capturas nem as exportações. O servidor bloqueia, não só a interface.
+
+### A. Quem reporta (usuário logado)
+
+**Abrir um relato**
+| Função | Detalhe |
+| --- | --- |
+| Botão Reportar | Aparece só para contas autorizadas (`GET /api/status` → `enabled`). Abre um diálogo modal acessível. |
+| Tipo de relato | `BUG` (erro), `AJUSTE`, `IDEIA`, `DUVIDA` (dúvida) e `CONTEUDO_INDEVIDO` (conteúdo indevido). |
+| Descrição | Obrigatória, de 3 a 5.000 caracteres. |
+| Diagnóstico opcional | Caixa "Incluir tamanho da tela, idioma e versão do sistema". Quando marcada, envia `width`, `height`, `touch`, `language` e o atributo `version` do componente. |
+| Página de origem | Envia o atributo `page` (padrão da rota, ex. `/pedidos/:id`) ou, se omitido, o `location.pathname`. |
+| Número do relato | Após o envio, mostra "Relato #N registrado." O número é sequencial. |
+
+**Print e anotações**
+| Função | Detalhe |
+| --- | --- |
+| Captura automática | Ao abrir o diálogo, o kit fotografa a área visível da página, com limite de 1600 px no maior lado e tempo máximo de 4 s. Se falhar, sugere anexar um print. |
+| Privacidade da captura | Campos de formulário (`input`, `textarea`, `select`), `[contenteditable]`, `iframe` e `video` **nunca** entram na captura. Regiões marcadas com `data-reportar-private` também ficam de fora. |
+| Desligar captura | `capture="off"` no componente desativa a captura automática (use em telas sensíveis). O anexo manual continua disponível. |
+| Anexar imagem | JPG, PNG ou WebP de até 6 MiB. A imagem é redimensionada para até 1600 px. |
+| Ferramentas de marcação | **Traço livre** (riscar à mão) e **Retângulo** *(v1.1)* (destacar uma área). Funciona com mouse, dedo ou caneta. Vermelho, com espessura ajustada ao tamanho da imagem. |
+| Desfazer *(v1.1)* | Remove a última marcação, até 20 passos. Atalho **Ctrl+Z** (ou **⌘Z**). |
+| Limpar marcações | Volta à imagem original sem nenhuma marcação. |
+| Remover captura | Envia o relato sem imagem. |
+| Envio | A imagem final (com marcações) vai em JPEG, qualidade 85%. |
+
+**Acompanhar**
+| Função | Detalhe |
+| --- | --- |
+| Meus relatos | `GET /api/reports` lista só os relatos da própria conta, paginados, com busca opcional (`q`). |
+| Detalhe do relato | `GET /api/reports/:number` mostra situação, descrição, resposta pública, rota e datas. A captura e as notas internas **não** aparecem para o autor. |
+| E-mail de recebimento | Enviado ao e-mail confirmado quando o relato é aberto. |
+| E-mail de resolução | Enviado com a resposta da equipe quando o relato é resolvido. |
+
+**Proteções do envio**
+- Repetir o envio com o mesmo `requestId` (UUID) não duplica o relato: devolve o mesmo número.
+- Limite de 10 relatos novos por autor a cada 60 segundos.
+
+### B. Quem analisa (equipe / admin)
+
+**Fila e filtros**
+| Função | Detalhe |
+| --- | --- |
+| Painel | `/reportar/admin`, para colocar no menu de suporte da plataforma. |
+| Filtro por situação | **Todos**, **Pendentes** (Aberto + Em andamento), **Abertos**, **Em andamento**, **Resolvidos** e **Arquivados**. |
+| Contadores *(v1.1)* | Cada opção do filtro mostra o total, ex. "Pendentes (12)". Os números acompanham a busca. |
+| Busca *(v1.1)* | Procura na descrição, na página e nas notas internas, ou pelo número (`#42`). Atualiza a fila enquanto você digita. |
+| Paginação | 30 por página (até 100 via API), com botão **Carregar mais**. |
+| Recarregar | Atualiza a fila sem sair do relato aberto. |
+
+**Analisar um relato**
+| Função | Detalhe |
+| --- | --- |
+| Detalhe | Número, tipo, data, página, conta do autor (`authorId`), descrição e diagnóstico técnico (JSON). |
+| Captura privada | Imagem servida só para admins (`/capture`), com as marcações do autor. Abre em tamanho real ao clicar. |
+| Mudar situação | `Aberto`, `Em andamento` ou `Arquivado`. |
+| Notas internas | Até 10.000 caracteres, visíveis só para a equipe. |
+| Resolver | Ao escolher **Resolvido**, exige uma resposta pública (3 a 5.000 caracteres). O botão vira **Resolver e enfileirar e-mail**. `Resolvido` é definitivo e a ação é idempotente. |
+| Exportar relato | Download do relato individual em JSON. |
+
+**Exportar a fila com o filtro ativo** *(v1.1)*
+| Função | Detalhe |
+| --- | --- |
+| Botões **JSON** e **CSV** | Na barra da fila, em "Baixar o que o filtro mostra". |
+| Respeita o filtro atual | Baixa **exatamente** o que o filtro e a busca mostram. Com **Pendentes** selecionado, o arquivo traz só os pendentes. Com **Resolvidos**, só os resolvidos. Com **Todos**, a fila inteira. |
+| Todas as páginas | Inclui todos os relatos do filtro, não só os já carregados na tela. |
+| Nome do arquivo | Indica filtro e data, ex. `relatos-pendentes-2026-12-04.json`. Com busca ativa, ganha `-busca`. |
+| Formatos | JSON (completo, com `filter` e `total`, para integração) e CSV (separado por `;`, UTF-8 com BOM, pronto para o Excel em português). Textos que começam com `=`, `+`, `-` ou `@` são protegidos contra fórmula. |
+| Conteúdo | Número, tipo, situação, descrição, página, autor, datas, resposta pública, notas internas e estado dos e-mails. As capturas não entram no arquivo: vai só a indicação `hasCapture`. |
+| Endpoint | `GET /api/admin/reports/export?status=PENDING&q=texto&format=csv`, só para admin. |
+
+**E-mails ao autor**
+| Função | Detalhe |
+| --- | --- |
+| Situação por envio | Para os eventos de abertura e resolução: *Na fila*, *Enviando*, *Nova tentativa agendada*, *Aceito pelo servidor de e-mail* ou *Falha no envio*, com a data de envio. |
+| Motivo da falha | Endereço confirmado indisponível, recusa do serviço de e-mail ou envio interrompido. |
+| Reenfileirar | Reenvia uma notificação que falhou. |
+| Atualizar entregas | Reconsulta o estado dos envios. |
+
+---
 
 ## Instalar na plataforma
 
-Use um clone com acesso ao GitHub e instale a versão marcada na aplicação. O acesso SSH, inclusive em CI, deve ter permissão de leitura deste repositório.
+Instale a versão marcada. O acesso SSH, inclusive em CI, precisa de leitura neste repositório.
 
 ```sh
-npm install 'git+ssh://git@github.com/guilhermeforprojeto/reportar-kit.git#v1.0.0'
+npm install 'git+ssh://git@github.com/guilhermeforprojeto/reportar-kit.git#v1.1.0'
 ```
 
-Também é possível empacotar o clone com `npm ci && npm pack` e instalar o `.tgz` no projeto hospedeiro.
+Também dá para empacotar o clone com `npm ci && npm pack` e instalar o `.tgz` no projeto hospedeiro.
 
-### 1. Conectar à sessão e ao envio de e-mail
+### 1. Conectar à sessão e ao e-mail
 
-Registre o middleware de sessão existente antes do kit. Adapte `accounts` e `req.session` aos serviços da sua aplicação. O mesmo usuário precisa ter um identificador estável em ambos os adaptadores.
+Registre o middleware de sessão existente **antes** do kit e **antes** do fallback da SPA. O mesmo usuário precisa ter o mesmo `id` nos dois adaptadores.
 
 ```js
 import { createReportarKit } from 'reportar-kit';
 
 const reportar = createReportarKit({
   databasePath: process.env.REPORTAR_DB,
-  publicOrigin: process.env.REPORTAR_ORIGIN, // Exemplo https://portal.example.test
+  publicOrigin: process.env.REPORTAR_ORIGIN, // ex. https://portal.example.test
   appName: 'Portal',
   async authenticate(req) {
     const user = await accounts.findActiveById(req.session?.userId);
     if (!user) return null;
     return {
       id: String(user.id),
-      canReport: user.permissions.includes('report:create'),
-      isAdmin: user.permissions.includes('report:manage'),
+      canReport: user.permissions.includes('report:create'), // Grupo A
+      isAdmin: user.permissions.includes('report:manage'),   // Grupo B
     };
   },
   async getRecipient(id) {
@@ -53,31 +149,39 @@ const reportar = createReportarKit({
 
 app.use('/reportar', reportar.router);
 reportar.worker.start();
-// No encerramento, pare de aceitar requisições e aguarde reportar.close().
+// No encerramento: pare de aceitar requisições e aguarde reportar.close().
 ```
 
-Se a plataforma já tem um provedor de e-mail, troque `smtp` pelo adaptador `sendMail({ to, subject, text, messageId })`. A função assíncrona deve lançar erro se o provedor não aceitar a mensagem. Encaminhe o `messageId` para preservar o identificador nas novas tentativas.
+Se a plataforma já tem um provedor de e-mail, troque `smtp` por `sendMail({ to, subject, text, messageId })`. A função deve lançar erro se o provedor recusar a mensagem e repassar o `messageId` nas novas tentativas.
 
-Use um arquivo SQLite em diretório privado e persistente. Crie o diretório antes de montar o kit. Consulte o guia para [Express, NestJS e outros backends](docs/integracao.md).
+Use um arquivo SQLite em diretório privado e persistente, criado antes de montar o kit. Veja o guia para [Express, NestJS e outros backends](docs/integracao.md).
 
 ### 2. Inserir o botão e o painel
 
-No layout autenticado, insira o componente e carregue o módulo uma vez.
+No layout autenticado:
 
 ```html
 <script type="module" src="/reportar/assets/widget.js"></script>
 <reportar-widget page="/pedidos/:id" version="2026.11"></reportar-widget>
 ```
 
-Em uma SPA, atualize `page` com o padrão da rota ao navegar, ou omita o atributo se o caminho atual puder ser armazenado sem dados pessoais. Use `capture="off"` para áreas sensíveis e `data-reportar-private` para excluir regiões da captura automática. O autor pode remover a captura antes do envio. Personalize o botão pelas variáveis CSS `--reportar-accent`, `--reportar-bottom` e `--reportar-z-index`.
+| Atributo / recurso | Uso |
+| --- | --- |
+| `page` | Padrão da rota. Em SPA, atualize ao navegar. Omita só se o caminho real não tiver dados pessoais. |
+| `version` | Versão da plataforma, enviada no diagnóstico. |
+| `capture="off"` | Desliga a captura automática. |
+| `data-reportar-private` | Em qualquer elemento da página, exclui a região da captura. |
+| `--reportar-accent` | Cor do botão. |
+| `--reportar-bottom` | Distância do botão até a base da tela. |
+| `--reportar-z-index` | Camada do botão. |
 
-Inclua no menu de suporte da plataforma um link para **`/reportar/admin`**. O roteador protege o painel, os dados e as capturas pela permissão administrativa. Se mudar o prefixo, atualize o endereço do módulo e o link do menu.
+Coloque um link para **`/reportar/admin`** no menu de suporte. Se mudar o prefixo, atualize o endereço do módulo e o link.
 
 ### 3. Validar com contas de teste
 
-1. Abra um relato com uma conta autorizada e confirme a chegada do e-mail de recebimento.
-2. Com uma conta administrativa, confira a captura e selecione **Resolvido**. Escreva a resposta e use **Resolver e enfileirar e-mail**.
-3. Confira os dois envios em **E-mails ao autor** e valide que uma conta comum não abre a fila nem a captura.
+1. **Grupo A:** abra um relato com conta autorizada, marque algo na captura e confirme o e-mail de recebimento.
+2. **Grupo B:** confira a captura com as marcações, filtre por **Pendentes**, baixe o CSV e confira que só os pendentes vieram. Resolva com uma resposta e confira os dois envios em **E-mails ao autor**.
+3. **Restrições:** confirme que uma conta sem `canReport` não vê o botão e que uma conta comum não abre a fila, a captura nem as exportações.
 
 ## Demonstração e testes
 
@@ -87,9 +191,11 @@ npm test
 npm run demo
 ```
 
-Abra `http://127.0.0.1:4173`. Entre como cliente de teste, abra um relato, troque para equipe e resolva. A caixa da demonstração recebe as mensagens em memória. O servidor de demonstração aceita conexões apenas do loopback, usa dados fictícios e fica fora do pacote instalado.
+Abra `http://127.0.0.1:4173`. Entre como cliente, abra um relato, troque para equipe e resolva. A caixa da demonstração recebe as mensagens em memória. O servidor aceita apenas conexões locais, usa dados fictícios e não vai no pacote.
 
-Para a suíte de navegador em CI, rode `npx playwright install chromium` e `npm run test:browser`.
+Suíte de navegador em CI: `npx playwright install chromium` e `npm run test:browser`.
+
+## Referências
 
 - [Guia de integração e operação](docs/integracao.md)
 - [Contrato HTTP](docs/api.md)
