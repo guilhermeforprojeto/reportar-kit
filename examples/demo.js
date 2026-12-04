@@ -33,6 +33,8 @@ app.use((req, res, next) => {
 });
 app.get('/', (_req, res) => res.sendFile('demo.html', { root: directory }));
 app.get('/demo.css', (_req, res) => res.sendFile('demo.css', { root: directory }));
+app.get('/demo-actions.js', (_req, res) => res.sendFile('demo-actions.js', { root: directory }));
+app.get('/demo/falha', (_req, res) => res.set('X-Request-Id', 'demo-req-7f3a').status(500).json({ error: 'Falha simulada' }));
 app.post('/demo/session', express.urlencoded({ extended: false, limit: '1kb' }), (req, res) => {
   if (req.get('origin') !== origin || !Object.hasOwn(users, req.body?.role)) return res.sendStatus(403);
   res.cookie('reportar_demo', req.body.role, { httpOnly: true, sameSite: 'strict' });
