@@ -74,3 +74,6 @@ canvas { display: block; max-width: 100%; width: auto; height: auto; touch-actio
 .check input { margin: 0 .25rem 0 0; accent-color: var(--reportar-button-bg); }
 .result { margin: 0; font-weight: 650; overflow-wrap: anywhere; }
 .result:empty { display: none; }
+.tools { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .5rem; }
+.quiet[aria-pressed=true] { background: #184b3e; border-color: #184b3e; color: #fff; }
+.quiet:disabled { cursor: not-allowed; }
