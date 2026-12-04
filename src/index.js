@@ -15,7 +15,7 @@ const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
 const assetsDir = fileURLToPath(new URL('../public/assets/', import.meta.url));
 const require = createRequire(import.meta.url);
 const captureDir = dirname(require.resolve('modern-screenshot'));
-const publicAssets = ['widget.js', 'widget.css', 'shared.js', 'admin.js', 'admin.css'];
+const publicAssets = ['widget.js', 'widget.css', 'shared.js', 'diagnostics.js', 'mask.js', 'admin.js', 'admin.css'];
 
 const exportSlugs = {
   ALL: 'todos', PENDING: 'pendentes', OPEN: 'abertos', IN_PROGRESS: 'em-andamento', DONE: 'resolvidos', WONT_FIX: 'arquivados',
@@ -28,6 +28,10 @@ const csvColumns = [
   ['tem_captura', (r) => (r.hasCapture ? 'sim' : 'nao')],
   ['email_abertura', (r) => r.notifications.find((n) => n.event === 'OPENED')?.state ?? ''],
   ['email_resolucao', (r) => r.notifications.find((n) => n.event === 'RESOLVED')?.state ?? ''],
+  ['navegador', (r) => [r.context?.browser, r.context?.platform].filter(Boolean).join(' / ')],
+  ['erros_console', (r) => r.context?.console?.filter((entry) => entry.level === 'error').length ?? ''],
+  ['falhas_rede', (r) => r.context?.network?.length ?? ''],
+  ['ultimo_erro', (r) => r.context?.console?.find((entry) => entry.level === 'error')?.message ?? ''],
 ];
 
 function csvCell(value) {
@@ -67,7 +71,7 @@ export function createReportarKit({
   const router = express.Router({ strict: true });
   const json = express.json({ limit: '32kb' });
   const upload = multer({
-    limits: { files: 1, fields: 5, parts: 7, fileSize: MAX_IMAGE, fieldSize: 6000,
+    limits: { files: 1, fields: 5, parts: 7, fileSize: MAX_IMAGE, fieldSize: 40000,
       fieldNameSize: 32, fieldNestingDepth: 0, fieldArrayIndexLimit: 0 },
   }).single('screenshot');
   let uploads = 0;

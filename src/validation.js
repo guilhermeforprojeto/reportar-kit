@@ -1,3 +1,4 @@
+import { mask } from '../public/assets/mask.js';
 import { KINDS, RequestError, STATUSES } from './store.js';
 
 export const MAX_IMAGE = 6 * 1024 * 1024;
@@ -32,29 +33,82 @@ function pagePath(value, origin) {
   throw new RequestError(400, 'Informe uma página deste sistema.');
 }
 
+const MAX_CONTEXT = 32768;
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+
+const int = (value, max) => (Number.isInteger(value) && value >= 0 && value <= max ? value : undefined);
+const text = (value, max) => (typeof value === 'string' && value.trim() ? mask(value.trim(), max) : undefined);
+const clean = (object) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
+
+function list(value, max, item) {
+  if (!Array.isArray(value)) return undefined;
+  return value.slice(0, max).map(item).filter((entry) => entry && Object.keys(entry).length);
+}
+
+// O servidor revalida e mascara tudo de novo: o navegador pode ser adulterado.
 function diagnosticContext(raw) {
   if (!raw) return null;
   let input;
   try {
-    input = JSON.parse(string(raw, 'O contexto', 4096));
+    input = JSON.parse(string(raw, 'O contexto', MAX_CONTEXT));
   } catch {
     throw new RequestError(400, 'Contexto técnico inválido.');
   }
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new RequestError(400, 'Contexto técnico inválido.');
   }
-  const context = {};
-  for (const key of ['width', 'height']) {
-    if (Number.isInteger(input[key]) && input[key] >= 0 && input[key] <= 32000) context[key] = input[key];
-  }
-  if (typeof input.touch === 'boolean') context.touch = input.touch;
-  if (typeof input.language === 'string' && /^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,3}$/i.test(input.language)) {
-    context.language = input.language;
-  }
-  if (typeof input.version === 'string' && /^[a-z0-9._-]{1,48}$/i.test(input.version)) {
-    context.version = input.version;
-  }
+  const context = clean({
+    width: int(input.width, 32000),
+    height: int(input.height, 32000),
+    touch: typeof input.touch === 'boolean' ? input.touch : undefined,
+    language: typeof input.language === 'string' && /^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,3}$/i.test(input.language)
+      ? input.language : undefined,
+    version: typeof input.version === 'string' && /^[a-z0-9._-]{1,48}$/i.test(input.version) ? input.version : undefined,
+    browser: text(input.browser, 60),
+    platform: text(input.platform, 60),
+    timezone: typeof input.timezone === 'string' && /^[A-Za-z_+\-/0-9]{1,64}$/.test(input.timezone)
+      ? input.timezone : undefined,
+    dpr: typeof input.dpr === 'number' && input.dpr > 0 && input.dpr <= 10 ? Math.round(input.dpr * 100) / 100 : undefined,
+    colorScheme: ['light', 'dark'].includes(input.colorScheme) ? input.colorScheme : undefined,
+    online: typeof input.online === 'boolean' ? input.online : undefined,
+    loadMs: int(input.loadMs, 600000),
+    memoryMb: int(input.memoryMb, 100000),
+    requestId: typeof input.requestId === 'string' && /^[\w.:-]{1,100}$/.test(input.requestId) ? input.requestId : undefined,
+    console: list(input.console, 30, (entry) => entry && typeof entry === 'object' && clean({
+      level: ['error', 'warn'].includes(entry.level) ? entry.level : 'error',
+      message: text(entry.message, 500) ?? '(sem mensagem)',
+      source: text(entry.source, 200),
+      stack: text(entry.stack, 800),
+      ago: int(entry.ago, 86400 * 7),
+    })),
+    network: list(input.network, 30, (entry) => entry && typeof entry === 'object' && clean({
+      method: METHODS.includes(String(entry.method).toUpperCase()) ? String(entry.method).toUpperCase() : 'GET',
+      url: text(String(entry.url ?? '').split(/[?#]/)[0], 300) ?? '(desconhecida)',
+      status: int(entry.status, 999) ?? 0,
+      ms: int(entry.ms, 600000),
+      error: text(entry.error, 200),
+      ago: int(entry.ago, 86400 * 7),
+    })),
+    trail: list(input.trail, 20, (entry) => entry && typeof entry === 'object' && clean({
+      type: entry.type === 'click' ? 'click' : 'nav',
+      target: text(String(entry.target ?? '').split(/[?#]/)[0], 200) ?? '',
+      ago: int(entry.ago, 86400 * 7),
+    })),
+    host: hostContext(input.host),
+  });
   return Object.keys(context).length ? JSON.stringify(context) : null;
+}
+
+function hostContext(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const host = {};
+  for (const [key, item] of Object.entries(value).slice(0, 20)) {
+    if (!/^[\w.-]{1,40}$/.test(key)) continue;
+    if (typeof item === 'string') host[key] = mask(item, 200);
+    else if (typeof item === 'number' && Number.isFinite(item)) host[key] = item;
+    else if (typeof item === 'boolean') host[key] = item;
+  }
+  return Object.keys(host).length ? host : undefined;
 }
 
 function imageType(buffer) {
