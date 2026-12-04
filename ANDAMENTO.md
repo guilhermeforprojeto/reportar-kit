@@ -1,5 +1,13 @@
 # Andamento
 
+**04/12/2026 (Brasília) · Claude · versão 1.2.0**
+
+- Diagnóstico técnico opcional no relato: erros e avisos do console, erros não tratados, requisições com falha, trilha de páginas e cliques, ambiente do navegador, último `X-Request-Id` e dados da plataforma via `getContext`.
+- Prévia "Ver o que será enviado" no widget. Máscara de dados pessoais e segredos no navegador e de novo no servidor, que aceita só campos conhecidos e até 32 KB.
+- Painel com seção Diagnóstico técnico (ambiente + abas Console, Rede, Trilha e Plataforma, navegáveis por teclado). CSV com `navegador`, `erros_console`, `falhas_rede` e `ultimo_erro`.
+- Demonstração com botão "Simular falha no pedido" e exemplo de `getContext`.
+- Seis testes de integração e a suíte de navegador (desktop e celular) passaram.
+
 **04/12/2026 (Brasília) · Claude · versão 1.1.0**
 
 - Painel: busca por texto, página, notas internas ou número; contadores por situação no filtro; download da fila em JSON ou CSV respeitando o filtro e a busca ativos (`/api/admin/reports/export`).

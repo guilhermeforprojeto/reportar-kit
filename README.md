@@ -31,7 +31,7 @@ Uma conta logada **sem** `canReport` não vê o botão. Uma conta sem `isAdmin` 
 | Botão Reportar | Aparece só para contas autorizadas (`GET /api/status` → `enabled`). Abre um diálogo modal acessível. |
 | Tipo de relato | `BUG` (erro), `AJUSTE`, `IDEIA`, `DUVIDA` (dúvida) e `CONTEUDO_INDEVIDO` (conteúdo indevido). |
 | Descrição | Obrigatória, de 3 a 5.000 caracteres. |
-| Diagnóstico opcional | Caixa "Incluir tamanho da tela, idioma e versão do sistema". Quando marcada, envia `width`, `height`, `touch`, `language` e o atributo `version` do componente. |
+| Dados técnicos *(v1.2)* | Caixa "Incluir dados técnicos". Só com ela marcada o relato leva o diagnóstico descrito abaixo. **Ver o que será enviado** mostra o JSON exato antes do envio. |
 | Página de origem | Envia o atributo `page` (padrão da rota, ex. `/pedidos/:id`) ou, se omitido, o `location.pathname`. |
 | Número do relato | Após o envio, mostra "Relato #N registrado." O número é sequencial. |
 
@@ -47,6 +47,21 @@ Uma conta logada **sem** `canReport` não vê o botão. Uma conta sem `isAdmin` 
 | Limpar marcações | Volta à imagem original sem nenhuma marcação. |
 | Remover captura | Envia o relato sem imagem. |
 | Envio | A imagem final (com marcações) vai em JPEG, qualidade 85%. |
+
+**Diagnóstico técnico** *(v1.2)*
+
+O coletor começa a ouvir quando o módulo do widget carrega e guarda só os últimos eventos na memória do navegador. Nada sai do navegador sem a caixa "Incluir dados técnicos" marcada.
+
+| O que coleta | Detalhe |
+| --- | --- |
+| Console | Últimos 30 `console.error` e `console.warn`, erros não tratados (`window.onerror`), promessas rejeitadas e falhas ao carregar imagem ou script. Mensagem, origem (arquivo:linha:coluna) e até 8 linhas de stack. |
+| Rede | Últimas 30 requisições `fetch` ou XHR com status 4xx/5xx ou falha de rede: método, caminho, status e duração. As chamadas do próprio kit ficam de fora. |
+| Trilha | Últimas 20 ações: páginas visitadas (inclusive em SPA, via `history`) e cliques em botões, links e abas, só com o rótulo do elemento. |
+| Ambiente | Navegador e sistema, tela, densidade de pixels, idioma, fuso horário, tema claro/escuro, online/offline, tempo de carregamento, memória JS e atributo `version`. |
+| Correlação | Último `X-Request-Id` (ou `X-Correlation-Id`) recebido pela página, para cruzar o relato com o log do servidor. |
+| Plataforma | Dados extras da plataforma pelo gancho `getContext` (veja Instalar). |
+
+**Privacidade (LGPD):** e-mails, CPF, CNPJ, JWT, tokens, `Authorization`/senhas e números com 8 dígitos ou mais são mascarados no navegador **e de novo no servidor**. Query string e fragmento das URLs são descartados. O kit nunca coleta corpo de requisição, cabeçalhos, cookies nem valores digitados em campos, e ignora cliques dentro de `data-reportar-private`. O servidor aceita só campos conhecidos, com até 32 KB por relato.
 
 **Acompanhar**
 | Função | Detalhe |
@@ -80,6 +95,7 @@ Uma conta logada **sem** `canReport` não vê o botão. Uma conta sem `isAdmin` 
 | Mudar situação | `Aberto`, `Em andamento` ou `Arquivado`. |
 | Notas internas | Até 10.000 caracteres, visíveis só para a equipe. |
 | Resolver | Ao escolher **Resolvido**, exige uma resposta pública (3 a 5.000 caracteres). O botão vira **Resolver e enfileirar e-mail**. `Resolvido` é definitivo e a ação é idempotente. |
+| Diagnóstico técnico *(v1.2)* | Seção com o ambiente (navegador, sistema, tela, fuso, request ID…) e abas **Console**, **Rede**, **Trilha** e **Plataforma**, com contagem e "há quanto tempo". Abre na aba com erros. Inclui o JSON bruto. |
 | Exportar relato | Download do relato individual em JSON. |
 
 **Exportar a fila com o filtro ativo** *(v1.1)*
@@ -90,7 +106,7 @@ Uma conta logada **sem** `canReport` não vê o botão. Uma conta sem `isAdmin` 
 | Todas as páginas | Inclui todos os relatos do filtro, não só os já carregados na tela. |
 | Nome do arquivo | Indica filtro e data, ex. `relatos-pendentes-2026-12-04.json`. Com busca ativa, ganha `-busca`. |
 | Formatos | JSON (completo, com `filter` e `total`, para integração) e CSV (separado por `;`, UTF-8 com BOM, pronto para o Excel em português). Textos que começam com `=`, `+`, `-` ou `@` são protegidos contra fórmula. |
-| Conteúdo | Número, tipo, situação, descrição, página, autor, datas, resposta pública, notas internas e estado dos e-mails. As capturas não entram no arquivo: vai só a indicação `hasCapture`. |
+| Conteúdo | Número, tipo, situação, descrição, página, autor, datas, resposta pública, notas internas e estado dos e-mails. O JSON leva o diagnóstico completo. O CSV resume em `navegador`, `erros_console`, `falhas_rede` e `ultimo_erro`. As capturas não entram no arquivo: vai só a indicação `hasCapture`. |
 | Endpoint | `GET /api/admin/reports/export?status=PENDING&q=texto&format=csv`, só para admin. |
 
 **E-mails ao autor**
@@ -108,7 +124,7 @@ Uma conta logada **sem** `canReport` não vê o botão. Uma conta sem `isAdmin` 
 Instale a versão marcada. O acesso SSH, inclusive em CI, precisa de leitura neste repositório.
 
 ```sh
-npm install 'git+ssh://git@github.com/guilhermeforprojeto/reportar-kit.git#v1.1.0'
+npm install 'git+ssh://git@github.com/guilhermeforprojeto/reportar-kit.git#main'
 ```
 
 Também dá para empacotar o clone com `npm ci && npm pack` e instalar o `.tgz` no projeto hospedeiro.
@@ -170,6 +186,7 @@ No layout autenticado:
 | `page` | Padrão da rota. Em SPA, atualize ao navegar. Omita só se o caminho real não tiver dados pessoais. |
 | `version` | Versão da plataforma, enviada no diagnóstico. |
 | `capture="off"` | Desliga a captura automática. |
+| `diagnostics` | Escolhe o que o diagnóstico leva: `console`, `network`, `trail` (separados por espaço). `diagnostics="off"` envia só o ambiente. Sem o atributo, leva tudo. |
 | `data-reportar-private` | Em qualquer elemento da página, exclui a região da captura. |
 | `--reportar-accent` | Cor do botão. |
 | `--reportar-bottom` | Distância do botão até a base da tela. |
@@ -177,9 +194,23 @@ No layout autenticado:
 
 Coloque um link para **`/reportar/admin`** no menu de suporte. Se mudar o prefixo, atualize o endereço do módulo e o link.
 
+#### Dados extras da plataforma (`getContext`)
+
+Para anexar dados da sua plataforma ao diagnóstico, defina uma função no elemento. Ela pode ser assíncrona e tem 1 segundo para responder. Use até 20 chaves com valores texto, número ou booleano. Não envie dados pessoais: textos passam pela mesma máscara.
+
+```js
+document.querySelector('reportar-widget').getContext = () => ({
+  plano: conta.plano,
+  empresa: conta.empresaId,
+  novoCheckout: flags.novoCheckout,
+});
+```
+
+Se a API da plataforma devolve `X-Request-Id`, o painel mostra o último ID recebido antes do relato.
+
 ### 3. Validar com contas de teste
 
-1. **Grupo A:** abra um relato com conta autorizada, marque algo na captura e confirme o e-mail de recebimento.
+1. **Grupo A:** abra um relato com conta autorizada, marque algo na captura, marque "Incluir dados técnicos", confira a prévia e confirme o e-mail de recebimento.
 2. **Grupo B:** confira a captura com as marcações, filtre por **Pendentes**, baixe o CSV e confira que só os pendentes vieram. Resolva com uma resposta e confira os dois envios em **E-mails ao autor**.
 3. **Restrições:** confirme que uma conta sem `canReport` não vê o botão e que uma conta comum não abre a fila, a captura nem as exportações.
 
@@ -191,7 +222,7 @@ npm test
 npm run demo
 ```
 
-Abra `http://127.0.0.1:4173`. Entre como cliente, abra um relato, troque para equipe e resolva. A caixa da demonstração recebe as mensagens em memória. O servidor aceita apenas conexões locais, usa dados fictícios e não vai no pacote.
+Abra `http://127.0.0.1:4173`. Entre como cliente, clique em **Simular falha no pedido** (gera um aviso, um erro e uma requisição 500), abra um relato com dados técnicos, troque para equipe e veja as abas do diagnóstico. A caixa da demonstração recebe as mensagens em memória. O servidor aceita apenas conexões locais, usa dados fictícios e não vai no pacote.
 
 Suíte de navegador em CI: `npx playwright install chromium` e `npm run test:browser`.
 
